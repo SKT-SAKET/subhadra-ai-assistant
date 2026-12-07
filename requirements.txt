@@ -1,0 +1,12 @@
+streamlit
+groq
+python-dotenv
+langchain
+langchain-groq
+langchain-core
+langchain-community
+langchain-text-splitters
+fastembed
+faiss-cpu
+pypdf
+pydantic
