@@ -7,21 +7,28 @@ from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_core.tools import tool
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, ToolMessage
+from langchain_core.documents import Document
 from langchain_community.document_loaders import TextLoader, PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_community.vectorstores import FAISS
 
-# 1. Page Setup & API Key
+# 1. Page Setup & Safe API Key Loading (.env + Streamlit Cloud Secrets)
 st.set_page_config(page_title="Subhadra Agentic Vector RAG", page_icon="🧠", layout="wide")
 st.title("🧠 Subhadra AI Assistant (Complete Vector RAG + Memory + Tools)")
 
 env_path = Path(__file__).parent / ".env"
 load_dotenv(dotenv_path=env_path, override=True)
+
 api_key = os.getenv("GROQ_API_KEY")
+if not api_key:
+    try:
+        api_key = st.secrets["GROQ_API_KEY"]
+    except Exception:
+        api_key = None
 
 if not api_key:
-    st.error("GROQ_API_KEY missing in .env file!")
+    st.error("GROQ_API_KEY missing! Add it to .env locally or Streamlit Cloud Secrets.")
     st.stop()
 
 # 2. Active Chat Model Auto-Select (Cached)
@@ -35,10 +42,10 @@ def load_llm():
     ]
     return ChatGroq(model=chat_models[0], api_key=api_key, temperature=0.2)
 
-# 3. Local HuggingFace Embedding Model Load Karein (Free, No Extra API Key)
+# 3. Lightweight FastEmbed Model (Low RAM, Free, No Extra API Key)
 @st.cache_resource
 def load_embeddings():
-    return HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+    return FastEmbedEmbeddings(model_name="BAAI/bge-small-en-v1.5")
 
 embeddings = load_embeddings()
 
@@ -56,7 +63,6 @@ with st.sidebar:
 def build_vector_store(_uploaded_files):
     all_docs = []
 
-    # Default sample_notes.txt load karein
     default_notes = Path(__file__).parent / "sample_notes.txt"
     if default_notes.exists():
         docs = TextLoader(str(default_notes), encoding="utf-8").load()
@@ -64,7 +70,6 @@ def build_vector_store(_uploaded_files):
             d.metadata["source_name"] = "sample_notes.txt"
         all_docs.extend(docs)
 
-    # User dwara upload ki gayi PDF/TXT files load karein
     if _uploaded_files:
         for file in _uploaded_files:
             suffix = Path(file.name).suffix.lower()
@@ -79,11 +84,12 @@ def build_vector_store(_uploaded_files):
             all_docs.extend(file_docs)
             os.remove(tmp_path)
 
-    # Chunking
+    if not all_docs:
+        all_docs.append(Document(page_content="Subhadra Home Care AI Assistant.", metadata={"source_name": "default"}))
+
     splitter = RecursiveCharacterTextSplitter(chunk_size=400, chunk_overlap=50)
     chunks = splitter.split_documents(all_docs)
 
-    # FAISS Vector Database banayein
     vector_db = FAISS.from_documents(chunks, embeddings)
     return vector_db
 
@@ -112,7 +118,7 @@ tools = [calculate_nursing_bill, check_service_availability]
 tool_map = {t.name: t for t in tools}
 llm = load_llm().bind_tools(tools)
 
-# 6. Chat Memory Initialize Karein
+# 6. Chat Memory
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
@@ -128,10 +134,9 @@ if user_query := st.chat_input("Ask anything from your documents, check cities, 
     with st.chat_message("user"):
         st.markdown(user_query)
 
-    # Semantic Vector Search
     relevant_docs = retriever.invoke(user_query)
     rag_context = "\n\n".join(
-        [f"[Source: {d.metadata.get('source_name', 'Doc')}] {d.page_content}" for d in relevant_docs]
+        [f" {d.page_content}" for d in relevant_docs]
     )
 
     system_msg = SystemMessage(
@@ -160,7 +165,6 @@ if user_query := st.chat_input("Ask anything from your documents, check cities, 
 
             st.markdown(final_msg.content)
 
-            # Source Citations Expander
             with st.expander("📄 View Retrieved Vector Sources (Citations)"):
                 for idx, doc in enumerate(relevant_docs, 1):
                     src = doc.metadata.get("source_name", "Unknown")
