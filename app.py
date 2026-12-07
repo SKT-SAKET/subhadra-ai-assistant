@@ -49,6 +49,7 @@ def load_embeddings():
 
 embeddings = load_embeddings()
 
+
 # 4. Sidebar: PDF / TXT Upload & Vector Store Builder
 with st.sidebar:
     st.header("📚 Knowledge Base (Vector DB)")
@@ -59,8 +60,11 @@ with st.sidebar:
     )
     st.caption("Default knowledge base (`sample_notes.txt`) is always loaded.")
 
+# File signature banayein taaki naya PDF upload hote hi cache update ho
+file_signature = tuple((f.name, f.size) for f in uploaded_files) if uploaded_files else ()
+
 @st.cache_resource
-def build_vector_store(_uploaded_files):
+def build_vector_store(sig, _files):
     all_docs = []
 
     default_notes = Path(__file__).parent / "sample_notes.txt"
@@ -70,8 +74,8 @@ def build_vector_store(_uploaded_files):
             d.metadata["source_name"] = "sample_notes.txt"
         all_docs.extend(docs)
 
-    if _uploaded_files:
-        for file in _uploaded_files:
+    if _files:
+        for file in _files:
             suffix = Path(file.name).suffix.lower()
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
                 tmp.write(file.getvalue())
@@ -87,14 +91,14 @@ def build_vector_store(_uploaded_files):
     if not all_docs:
         all_docs.append(Document(page_content="Subhadra Home Care AI Assistant.", metadata={"source_name": "default"}))
 
-    splitter = RecursiveCharacterTextSplitter(chunk_size=400, chunk_overlap=50)
+    splitter = RecursiveCharacterTextSplitter(chunk_size=600, chunk_overlap=100)
     chunks = splitter.split_documents(all_docs)
 
     vector_db = FAISS.from_documents(chunks, embeddings)
     return vector_db
 
-vector_db = build_vector_store(uploaded_files)
-retriever = vector_db.as_retriever(search_type="similarity", search_kwargs={"k": 3})
+vector_db = build_vector_store(file_signature, uploaded_files)
+retriever = vector_db.as_retriever(search_type="similarity", search_kwargs={"k": 5})
 
 # 5. Custom Agent Tools
 @tool
